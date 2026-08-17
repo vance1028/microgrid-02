@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"microgrid-duty/internal/app"
@@ -398,22 +397,28 @@ func writeErr(w http.ResponseWriter, err error) {
 	writeJSON(w, statusFor(err), map[string]string{"error": err.Error()})
 }
 
+// statusFor maps a failure to the HTTP status the layer promises to answer with.
+//
+// A failure is classified by what it **is** - which sentinel it wraps, however
+// many layers above added a sentence - never by what its message reads like. A
+// message that merely repeats a rule's wording (rebuilt from a log line, read
+// back out of a store, or written by hand while quoting the rule) is not that
+// rule being broken, and answering for it would tell the caller to retry
+// against a conflict or a missing object that never happened. errors.Is walks
+// %w chains so a wrapped sentinel is still itself; plain text matching would
+// have answered 404 to a "not found" buried inside an unrelated parse error.
 func statusFor(err error) int {
-	if err == nil {
-		return http.StatusBadRequest
-	}
-	msg := err.Error()
 	switch {
-	case strings.Contains(msg, app.ErrNotFound.Error()):
+	case errors.Is(err, app.ErrNotFound):
 		return http.StatusNotFound
-	case strings.Contains(msg, app.ErrNotApplicable.Error()),
-		strings.Contains(msg, domain.ErrInvalidTransition.Error()),
-		strings.Contains(msg, domain.ErrInvalidBatteryState.Error()),
-		strings.Contains(msg, domain.ErrMaintenanceForbidden.Error()),
-		strings.Contains(msg, domain.ErrMaintenanceNeedsTwo.Error()),
-		strings.Contains(msg, domain.ErrMustDischargeFirst.Error()),
-		strings.Contains(msg, domain.ErrLowerPriority.Error()),
-		strings.Contains(msg, domain.ErrCompartmentBusy.Error()):
+	case errors.Is(err, app.ErrNotApplicable),
+		errors.Is(err, domain.ErrInvalidTransition),
+		errors.Is(err, domain.ErrInvalidBatteryState),
+		errors.Is(err, domain.ErrMaintenanceForbidden),
+		errors.Is(err, domain.ErrMaintenanceNeedsTwo),
+		errors.Is(err, domain.ErrMustDischargeFirst),
+		errors.Is(err, domain.ErrLowerPriority),
+		errors.Is(err, domain.ErrCompartmentBusy):
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest
